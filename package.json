@@ -1,0 +1,31 @@
+{
+  "name": "windbg-vm-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for kernel-debugging a Windows VM on VMware Workstation: live KDNET debugging with kd.exe, crash dump analysis, and VM control (power, snapshots, guest commands, file copy, screenshots).",
+  "keywords": ["mcp", "model-context-protocol", "windbg", "kd", "kernel-debugging", "kdnet", "vmware", "crash-dump", "bsod"],
+  "license": "MIT",
+  "author": "Tyler (https://github.com/whosstyler)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/whosstyler/windbg-vm-mcp.git"
+  },
+  "type": "module",
+  "main": "server.mjs",
+  "bin": {
+    "windbg-vm-mcp": "server.mjs"
+  },
+  "files": ["server.mjs", "src/", "helper/kdhelper.cs", "scripts/", "skills/", "config.example.json"],
+  "scripts": {
+    "start": "node server.mjs",
+    "build:helper": "node scripts/build-helper.mjs",
+    "postinstall": "node scripts/build-helper.mjs"
+  },
+  "os": ["win32"],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "VMX": "C:\\Users\\you\\Documents\\Virtual Machines\\Windows 11\\Windows 11.vmx",
+  "VM_PASS": "vm-encryption-password",
+  "GUEST_USER": "dev",
+  "GUEST_PASS": "guest-password",
+  "KDNET_PORT": "50000",
+  "KDNET_KEY": "my.kdnet.debug.key"
+}
