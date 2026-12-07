@@ -17,7 +17,7 @@ const INSTRUCTIONS = [
   "Guest work: vm_exec runs cmd or PowerShell elevated in the guest, vm_copy moves files, vm_screenshot shows the screen. They need VMware Tools, so they fail while the guest is frozen in the debugger or on a blue screen.",
   "Live crash workflow: vm_status -> vm_power start if off -> debugger_attach_live -> reproduce (vm_exec, or let the user act) -> debugger_wait until the target breaks (bugchecks break in automatically) -> debugger_command 'k', 'lm', '!analyze -v', etc. -> debugger_continue lets Windows write MEMORY.DMP (wait ~45s; the VM then stays on the blue screen) -> vm_power reset hard (closes the live session; re-attach after boot).",
   "Live !analyze -v is slow over KDNET (minutes the first time while symbols download); analyzing the dump is much faster.",
-  "Dump workflow: vm_fetch_dump copies MEMORY.DMP and the newest minidump to the host after the VM rebooted from a crash (~5 min for a 700 MB kernel dump) -> debugger_open_dump runs !analyze -v -> debugger_command with session 'dump' for follow-ups.",
+  "Dump workflow: vm_fetch_dump copies the newest minidump to the host after the VM rebooted from a crash (add full: true for MEMORY.DMP; it can be many GB at ~2 MB/s) -> debugger_open_dump runs !analyze -v -> debugger_command with session 'dump' for follow-ups.",
   "Commands only run at the kd> prompt; while the target runs, use debugger_break first. Only one debugger can own the KDNET port: close any WinDbg window first if debugger_attach_live cannot connect.",
 ].join("\n");
 

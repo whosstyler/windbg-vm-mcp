@@ -25,7 +25,7 @@ Tool names below are the server's own; clients may prefix them (e.g. `mcp__windb
 | `vm_exec` | cmd or PowerShell, **elevated**, in the guest; returns exit code + output | Tools |
 | `vm_copy` | file host ↔ guest (`to_guest` / `from_guest`) | Tools |
 | `vm_screenshot` | PNG of the guest screen | Tools |
-| `vm_fetch_dump` | copy `MEMORY.DMP` + newest minidump to the host after a crash reboot | Tools |
+| `vm_fetch_dump` | copy the newest minidump (`full: true` adds `MEMORY.DMP`) to the host after a crash reboot | Tools |
 | `debugger_attach_live` | start kd over KDNET; `break_in` freezes the target | KDNET in guest |
 | `debugger_break` | Ctrl+Break: stop the running target at `kd>` | live session |
 | `debugger_command` | run kd commands at `kd>` (`;`-separated, no newlines) | stopped target |
@@ -58,7 +58,10 @@ wait ~45 s for the dump → `vm_power reset hard` → re-attach after boot if ne
 Live `!analyze -v` over KDNET is slow (minutes on first symbol download); prefer the dump.
 
 **Post-mortem:** after the guest rebooted from a crash: `vm_fetch_dump` → `debugger_open_dump` with the
-returned host path → follow-ups with `debugger_command` `session: dump`.
+returned host path → follow-ups with `debugger_command` `session: dump`. The minidump covers the
+bugcheck, stack, registers, and loaded modules. Only use `full: true` when you need memory beyond the
+crash stack (pool contents, other processes): vmrun copies about 2 MB/s, so a multi-GB `MEMORY.DMP`
+takes most of an hour. Check its size first with `vm_exec` `dir C:\Windows\MEMORY.DMP`.
 
 ## Rules
 

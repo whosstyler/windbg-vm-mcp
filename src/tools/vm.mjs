@@ -25,6 +25,39 @@ function guestExitCode(r) {
   return Number(m[1]);
 }
 
+/**
+ * Runs cmd or PowerShell script text in the guest, elevated, and returns `{ exitCode, output }`.
+ * The text goes through a script file because vmrun mangles inline cmd.exe arguments.
+ */
+async function runGuestScript(command, shell, timeoutMs) {
+  const id = randomId();
+  const ext = shell === "cmd" ? "cmd" : "ps1";
+  const hostScript = hostTemp(`${id}.${ext}`);
+  const hostOut = hostTemp(`${id}.out`);
+  const guestScript = `${GUEST_TEMP}\\mcp_${id}.${ext}`;
+  const guestOut = `${GUEST_TEMP}\\mcp_${id}.out`;
+  const script = shell === "cmd" ? `@echo off\r\n${command.replace(/\r?\n/g, "\r\n")}\r\n` : `\uFEFF${command}`;
+  const runner =
+    shell === "cmd"
+      ? `/c ${guestScript} > ${guestOut} 2>&1`
+      : `/c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${guestScript} > ${guestOut} 2>&1`;
+
+  await fs.writeFile(hostScript, script, "utf8");
+  try {
+    check("Copying the script into the guest", await guestOp("copyFileFromHostToGuest", [hostScript, guestScript], 60_000));
+    const exitCode = guestExitCode(await guestOp("runProgramInGuest", [GUEST_CMD, runner], timeoutMs));
+    check("Copying the output back", await guestOp("copyFileFromGuestToHost", [guestOut, hostOut], 60_000));
+    return { exitCode, output: await fs.readFile(hostOut, "utf8") };
+  } finally {
+    await Promise.all([
+      guestOp("deleteFileInGuest", [guestScript], 30_000),
+      guestOp("deleteFileInGuest", [guestOut], 30_000),
+      fs.rm(hostScript, { force: true }),
+      fs.rm(hostOut, { force: true }),
+    ]);
+  }
+}
+
 export function registerVmTools(server) {
   server.registerTool(
     "vm_status",
@@ -98,33 +131,8 @@ export function registerVmTools(server) {
       },
     },
     async ({ command, shell, timeout_s }) => {
-      const id = randomId();
-      const ext = shell === "cmd" ? "cmd" : "ps1";
-      const hostScript = hostTemp(`${id}.${ext}`);
-      const hostOut = hostTemp(`${id}.out`);
-      const guestScript = `${GUEST_TEMP}\\mcp_${id}.${ext}`;
-      const guestOut = `${GUEST_TEMP}\\mcp_${id}.out`;
-      const script = shell === "cmd" ? `@echo off\r\n${command.replace(/\r?\n/g, "\r\n")}\r\n` : `\uFEFF${command}`;
-      const runner =
-        shell === "cmd"
-          ? `/c ${guestScript} > ${guestOut} 2>&1`
-          : `/c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${guestScript} > ${guestOut} 2>&1`;
-
-      await fs.writeFile(hostScript, script, "utf8");
-      try {
-        check("Copying the script into the guest", await guestOp("copyFileFromHostToGuest", [hostScript, guestScript], 60_000));
-        const exitCode = guestExitCode(await guestOp("runProgramInGuest", [GUEST_CMD, runner], (timeout_s + 30) * 1000));
-        const down = await guestOp("copyFileFromGuestToHost", [guestOut, hostOut], 60_000);
-        const output = down.ok ? await fs.readFile(hostOut, "utf8") : `(could not read output: ${down.out})`;
-        return text(`exit code: ${exitCode}\n${clip(output.trimEnd())}`);
-      } finally {
-        await Promise.all([
-          guestOp("deleteFileInGuest", [guestScript], 30_000),
-          guestOp("deleteFileInGuest", [guestOut], 30_000),
-          fs.rm(hostScript, { force: true }),
-          fs.rm(hostOut, { force: true }),
-        ]);
-      }
+      const { exitCode, output } = await runGuestScript(command, shell, (timeout_s + 30) * 1000);
+      return text(`exit code: ${exitCode}\n${clip(output.trimEnd())}`);
     },
   );
 
@@ -166,23 +174,29 @@ export function registerVmTools(server) {
     "vm_fetch_dump",
     {
       description:
-        "Copy crash dumps (C:\\Windows\\MEMORY.DMP and the newest minidump) from the guest to the host dumps folder, after the VM has rebooted from a crash. Returns host paths for debugger_open_dump.",
-      inputSchema: { delete_from_guest: z.boolean().default(false).describe("delete the guest copies after a successful copy") },
+        "After the VM rebooted from a crash, copy the newest minidump (C:\\Windows\\Minidump, ~1 MB, enough for !analyze -v) and optionally the full C:\\Windows\\MEMORY.DMP to the host dumps folder. Returns host paths for debugger_open_dump.",
+      inputSchema: {
+        full: z.boolean().default(false).describe("also copy MEMORY.DMP: needed to inspect memory beyond the crash stack, but can be many GB and vmrun copies about 2 MB/s"),
+        delete_from_guest: z.boolean().default(false).describe("delete the guest copies after a successful copy"),
+        timeout_s: z.number().int().min(10).max(86400).default(7200).describe("limit for copying MEMORY.DMP"),
+      },
     },
-    async ({ delete_from_guest }) => {
+    async ({ full, delete_from_guest, timeout_s }) => {
       await fs.mkdir(config.dumpDir, { recursive: true });
       const ts = timestamp();
       const fetched = [];
       const notes = [];
       const fetch = async (guestPath, hostPath, timeoutMs) => {
         const r = await guestOp("copyFileFromGuestToHost", [guestPath, hostPath], timeoutMs);
-        if (r.ok) fetched.push([guestPath, hostPath]);
-        else notes.push(describeFailure(`Copying ${guestPath}`, r));
+        if (r.ok) return fetched.push([guestPath, hostPath]);
+        notes.push(describeFailure(`Copying ${guestPath}`, r));
+        await fs.rm(hostPath, { force: true }).catch(e => notes.push(`Partial copy left at ${hostPath}: ${e.message}`));
       };
 
-      await fetch("C:\\Windows\\MEMORY.DMP", path.join(config.dumpDir, `MEMORY-${ts}.DMP`), 1_800_000);
-      const minidump = await newestMinidump(notes);
+      const minidump = await newestMinidump();
       if (minidump) await fetch(`C:\\Windows\\Minidump\\${minidump}`, path.join(config.dumpDir, `${path.parse(minidump).name}-${ts}.dmp`), 300_000);
+      else notes.push("No minidump in C:\\Windows\\Minidump.");
+      if (full) await fetch("C:\\Windows\\MEMORY.DMP", path.join(config.dumpDir, `MEMORY-${ts}.DMP`), timeout_s * 1000);
 
       if (!fetched.length) throw new Error(`No dumps copied.\n${notes.join("\n")}`);
       if (delete_from_guest) for (const [guestPath] of fetched) await guestOp("deleteFileInGuest", [guestPath], 60_000);
@@ -193,21 +207,9 @@ export function registerVmTools(server) {
   );
 }
 
-/** File name of the newest C:\Windows\Minidump\*.dmp in the guest, or null. Problems are appended to `notes`. */
-async function newestMinidump(notes) {
-  const guestListing = `${GUEST_TEMP}\\mcp_minidumps_${randomId()}.txt`;
-  const hostListing = hostTemp(`minidumps-${randomId()}.txt`);
-  // dir exits 1 when there are no minidumps; the listing then holds "File Not Found" and no .dmp names.
-  await guestOp("runProgramInGuest", [GUEST_CMD, `/c dir /b /o-d C:\\Windows\\Minidump\\*.dmp > ${guestListing} 2>&1`], 60_000);
-  try {
-    const down = await guestOp("copyFileFromGuestToHost", [guestListing, hostListing], 60_000);
-    if (!down.ok) {
-      notes.push(describeFailure("Listing minidumps", down));
-      return null;
-    }
-    const names = (await fs.readFile(hostListing, "utf8")).split(/\r?\n/).map(s => s.trim());
-    return names.find(name => /\.dmp$/i.test(name)) ?? null;
-  } finally {
-    await Promise.all([guestOp("deleteFileInGuest", [guestListing], 30_000), fs.rm(hostListing, { force: true })]);
-  }
+/** File name of the newest C:\Windows\Minidump\*.dmp in the guest, or null. */
+async function newestMinidump() {
+  // With no dumps, dir exits 1 and prints "File Not Found": no .dmp names in the output.
+  const { output } = await runGuestScript("dir /b /o-d C:\\Windows\\Minidump\\*.dmp", "cmd", 60_000);
+  return output.split(/\r?\n/).map(s => s.trim()).find(name => /\.dmp$/i.test(name)) ?? null;
 }

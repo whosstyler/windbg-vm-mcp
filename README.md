@@ -17,7 +17,7 @@ It ships with an [agent skill](skills/windbg-vm/SKILL.md) that teaches the agent
 | `vm_exec` | Run cmd or PowerShell elevated in the guest; returns exit code and output |
 | `vm_copy` | Copy a file between host and guest |
 | `vm_screenshot` | Capture the guest screen as PNG |
-| `vm_fetch_dump` | Copy `MEMORY.DMP` and the newest minidump to the host after a crash |
+| `vm_fetch_dump` | Copy the newest minidump, and optionally `MEMORY.DMP`, to the host after a crash |
 | `debugger_attach_live` | Start kd over KDNET, optionally breaking in |
 | `debugger_break` | Break into the running target |
 | `debugger_command` | Run kd commands at the `kd>` prompt |
